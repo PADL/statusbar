@@ -36,5 +36,5 @@
 	branch = main
 [submodule "mediabridge"]
 	path = mediabridge
-	url = https://github.com/PADL/statusbar-mediabridge.git
+	url = https://github.com/PADL/routerone.git
 	branch = main
