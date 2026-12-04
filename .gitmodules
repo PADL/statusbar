@@ -8,8 +8,8 @@
 	branch = main
 [submodule "audio"]
 	path = audio
-	url = https://github.com/PADL/statusbar-audio.git
-	branch = padl
+	url = https://codeberg.org/statusbar/audio.git
+	branch = main
 [submodule "avb"]
 	path = avb
 	url = https://github.com/PADL/statusbar-avb.git
