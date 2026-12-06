@@ -41,13 +41,14 @@ TARGET_ARCH="${TARGET_PLATFORM##*/}"
 
 # Packages that have at least one *_fuzzer.cpp under them. Keep in sync with
 # the actual sources (find . -name '*_fuzzer.cpp').
-FUZZ_PKGS="core crypto avb"
+FUZZ_PKGS="core crypto audio avb"
 
 # Transitive runtime+dev deps for each package — must mirror container-build.sh.
 tdeps() {
   case "$1" in
     core) echo "" ;;
     crypto) echo "core" ;;
+    audio) echo "core" ;;
     avb) echo "core crypto audio" ;;
     *) echo "" ;;
   esac
@@ -162,8 +163,15 @@ fuzz_one() {
         apt-get update -qq
         apt-get install -y --no-install-recommends "${debs[@]}"
       fi
+      # Only core carries the shared build machinery in its tree; every
+      # other package takes it from the statusbar-core-dev just installed.
+      if [ -f /src/cmake/toolchain-clang.cmake ]; then
+        machinery=/src/cmake
+      else
+        machinery=/usr/local/lib/cmake/statusbar-core
+      fi
       cmake -Wno-dev -S /src -B /build -G Ninja \
-        --toolchain /src/cmake/toolchain-clang.cmake \
+        --toolchain "$machinery/toolchain-clang.cmake" \
         -DCMAKE_BUILD_TYPE=Release \
         -DENABLE_FUZZING=ON \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
@@ -174,7 +182,7 @@ fuzz_one() {
       # libFuzzer writes (e.g. crash-<sha>, leak-<sha>, oom-<sha>) ends up
       # on the host without an extra copy step.
       cd /fuzz-out
-      exec /src/cmake/fuzz-all.sh /build /fuzz-out/corpus \
+      exec "$machinery/fuzz-all.sh" /build /fuzz-out/corpus \
         "$FUZZ_DURATION" "$FUZZ_MAX_LEN" "$FUZZ_COUNT"
     '
 }
