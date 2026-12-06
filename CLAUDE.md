@@ -68,12 +68,18 @@ Jeff's code in `core/statusbar/{status,buffer,net}` and `avb/statusbar/{atdecc,a
   macro, so `defined()` is false for it: check those at configure time. Wire framing stays
   portable; only the system-call layer is `#if __linux__`.
 - Blocks are short (Jeff's rule): about 4 statements directly inside a `{}` (each `if`/`for`/
-  `return` counts, a nested block once); the gate fails changed blocks over 6. Split multi-step
-  procedures into named phases; leave tables, codecs, `switch` bodies and many-field resets whole
-  with `// NOLINT(statusbar-block-statements): <reason>`. Early return, no `else` after `return`.
+  `return` counts, a nested block once); the gate fails changed blocks over 6 in core and avb, over 8
+  in aes67, aes70 and mediabridge (`STATUSBAR_BLOCK_STATEMENTS_MAX`, set by `install-hooks.sh`). Split
+  multi-step procedures into named phases; leave tables, codecs, `switch` bodies and many-field resets
+  whole with `// NOLINT(statusbar-block-statements): <reason>`. Early return, no `else` after `return`.
   Never scatter logic into tiny functions or pack lines to hit the number; 7-8 beats that.
   Enforced by core's `statusbar-block-statements` clang-tidy plugin and the pre-commit gate
   (`core/check-block-statements.sh`; tests and fuzzers exempt).
+- A helper that needs no object state and no private type goes in the anonymous namespace, never the
+  header, keeping `[[nodiscard]]`/`noexcept`; one that needs a private nested type stays a static
+  member (a template only when it serves several entry types).
+- Don't split off a single-caller piece unless it names a phase or rule that the docs, a profile or a
+  contract refers to; one function of 7-8 statements beats a chain.
 - Real-time threads never allocate, block, lock or log; cross-thread state goes through
   `itc` (`SeqlockValue`, `LatestPipe`, `MessagePipe`). Designs are event-driven: one
   initial fetch, then events; do not add polling or "snapshots".

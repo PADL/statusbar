@@ -10,10 +10,13 @@
 # It then runs core's check-block-statements.sh on the staged C++ -- the
 # house rule that bounds the statements in one block, enforced only on the
 # lines a commit touches. The script lives in core and checks whichever repo
-# the hook runs in; its absolute path is written into each hook here, so no
-# hook guesses at a relative one. It exits 0 without checking when the
-# clang-tidy plugin or a configured build directory is missing, so the hook
-# stays quiet on a machine that has not built them.
+# the hook runs in; the hook finds it at each run, as core/ of the umbrella
+# (the superproject of a submodule), and refuses the commit when it is not
+# there, so a moved script cannot switch the gate off unseen. The script
+# itself exits 0 with a NOT CHECKED notice when the clang-tidy plugin or a
+# configured build directory is missing, so a machine that has not built them
+# still commits. aes67, aes70 and mediabridge gate at 8 statements, core and
+# avb at the script's default of 6.
 #
 # With --functional the hook also runs the repo's functional tests, with
 # core's run-functional-tests.sh: the tests on real sockets and a real kernel.
@@ -40,7 +43,6 @@ esac
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
-GATE="$ROOT/core/check-block-statements.sh"
 FUNCTIONAL="$ROOT/core/run-functional-tests.sh"
 
 # The optional third step: the functional tests of the repo the hook runs in.
@@ -59,6 +61,7 @@ EOF
 
 write_hook() {
     hooks_dir=$1
+    block_max=${2:-}
     mkdir -p "$hooks_dir"
     {
         cat <<'EOF'
@@ -76,11 +79,21 @@ if ! sh reformat.sh --check; then
     exit 1
 fi
 # The block-statements house rule, on the staged C++ only. The gate lives in
-# core and checks the repo this hook runs in.
+# the umbrella's core and checks the repo this hook runs in; a gate that is
+# not there refuses the commit rather than letting it through unchecked.
+UMBRELLA=$(git rev-parse --show-superproject-working-tree)
+[ -n "$UMBRELLA" ] || UMBRELLA=$(git rev-parse --show-toplevel)
+GATE="$UMBRELLA/core/check-block-statements.sh"
+if [ ! -f "$GATE" ]; then
+    echo "pre-commit: block gate not found at $GATE; re-run install-hooks.sh" >&2
+    exit 1
+fi
 EOF
-        printf "GATE='%s'\n" "$GATE"
+        if [ -n "$block_max" ]; then
+            printf 'export STATUSBAR_BLOCK_STATEMENTS_MAX="${STATUSBAR_BLOCK_STATEMENTS_MAX:-%s}"\n' "$block_max"
+        fi
         cat <<'EOF'
-if [ -f "$GATE" ] && ! sh "$GATE"; then
+if ! sh "$GATE"; then
     echo "" >&2
     echo "pre-commit: block-statements check failed." >&2
     echo "Split the block, or mark its brace with a reason, and restage." >&2
@@ -108,6 +121,10 @@ git config --file .gitmodules --get-regexp '^submodule\..*\.path$' \
         continue
     fi
     hooks_dir=$(git -C "$sm" rev-parse --path-format=absolute --git-path hooks)
-    write_hook "$hooks_dir"
+    # PADL's packages gate at 8 statements; core and avb keep the default of 6.
+    case "$sm" in
+        aes67 | aes70 | mediabridge) write_hook "$hooks_dir" 8 ;;
+        *) write_hook "$hooks_dir" ;;
+    esac
     echo "installed pre-commit hook: $sm -> $hooks_dir"
 done
