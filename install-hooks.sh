@@ -12,14 +12,14 @@
 # lines a commit touches. The script lives in core and checks whichever repo
 # the hook runs in; the hook finds it at each run, as core/ of the umbrella
 # (the superproject of a submodule), and refuses the commit when it is not
-# there, so a moved script cannot switch the gate off unseen. The script
-# itself exits 0 with a NOT CHECKED notice when the clang-tidy plugin or a
-# configured build directory is missing, so a machine that has not built them
-# still commits. aes67, aes70 and mediabridge gate at 8 statements, core and
-# avb at the script's default of 6. mediabridge's hook reads the compile
-# database of the umbrella's build-offload, which compiles every source the
-# default build does and the offload modules too, and is strict: without that
-# build, or with a file it cannot parse, the commit is refused.
+# there, so a moved script cannot switch the gate off unseen. aes67, aes70
+# and mediabridge gate at 8 statements, core, crypto, audio and avb at the
+# script's default of 6. Every repo with C++ is gated strict against the
+# compile database of the umbrella's build-offload, which compiles every
+# source the default build does and the offload modules too: a commit that
+# stages C++ is refused when that build or its clang-tidy plugin is missing,
+# or when a file does not parse, never let through as NOT CHECKED. The
+# umbrella and the repos without C++ run the gate as is.
 #
 # With --functional the hook also runs the repo's functional tests, with
 # core's run-functional-tests.sh: the tests on real sockets and a real kernel.
@@ -63,16 +63,19 @@ EOF
 }
 
 # The build whose compile database the gate reads, @p 1 under the umbrella,
-# and strict: a missing build, or a file it does not compile, fails.
+# and strict: when C++ is staged, a missing build or plugin, or a file it does
+# not compile, fails.
 write_gate_build_step() {
     printf 'export STATUSBAR_BUILD_DIR="${STATUSBAR_BUILD_DIR:-$UMBRELLA/%s}"\n' "$1"
     echo 'export STATUSBAR_BLOCK_STATEMENTS_STRICT="${STATUSBAR_BLOCK_STATEMENTS_STRICT:-1}"'
     printf 'GATE_BUILD_HINT="BUILD_DIR=%s ./local-build.sh -DSTATUSBAR_MEDIABRIDGE_OFFLOAD=ON' "$1"
     printf ' && cmake --build %s --target statusbar-tidy-block-statements"\n' "$1"
     cat <<'EOF'
-if [ ! -f "$STATUSBAR_BUILD_DIR/compile_commands.json" ]; then
-    echo "pre-commit: this repo is gated against $STATUSBAR_BUILD_DIR, which has no compile_commands.json." >&2
-    echo "Make it at the umbrella's root: $GATE_BUILD_HINT" >&2
+STAGED_CXX=$(git diff --cached --no-color --no-ext-diff --name-only --diff-filter=ACMR -- '*.cpp' '*.hpp' '*.h')
+GATE_PLUGIN="${STATUSBAR_TIDY_PLUGIN:-$(find "$STATUSBAR_BUILD_DIR" -maxdepth 2 -name statusbar-tidy-block-statements.so 2>/dev/null | head -n 1)}"
+if [ -n "$STAGED_CXX" ] && { [ ! -f "$STATUSBAR_BUILD_DIR/compile_commands.json" ] || [ ! -f "$GATE_PLUGIN" ]; }; then
+    echo "pre-commit: this repo is gated against $STATUSBAR_BUILD_DIR, which has no compile_commands.json or no clang-tidy plugin." >&2
+    echo "Make them at the umbrella's root: $GATE_BUILD_HINT" >&2
     exit 1
 fi
 EOF
@@ -144,12 +147,12 @@ git config --file .gitmodules --get-regexp '^submodule\..*\.path$' \
         continue
     fi
     hooks_dir=$(git -C "$sm" rev-parse --path-format=absolute --git-path hooks)
-    # PADL's packages gate at 8 statements; core and avb keep the default of 6.
-    # mediabridge is gated against an offload build: its compile database is a
-    # superset of the default one (padl/offload, padl/avbcard, padl/madistore).
+    # PADL's packages gate at 8 statements; Jeff's keep the default of 6. Every
+    # repo with C++ is gated against the offload build: its compile database is
+    # a superset of the default one (padl/offload, padl/avbcard, padl/madistore).
     case "$sm" in
-        mediabridge) write_hook "$hooks_dir" 8 build-offload ;;
-        aes67 | aes70) write_hook "$hooks_dir" 8 ;;
+        aes67 | aes70 | mediabridge) write_hook "$hooks_dir" 8 build-offload ;;
+        core | crypto | audio | avb) write_hook "$hooks_dir" "" build-offload ;;
         *) write_hook "$hooks_dir" ;;
     esac
     echo "installed pre-commit hook: $sm -> $hooks_dir"
